@@ -190,27 +190,57 @@ def get_list_detail(list_id: int):
                     'High-Value Prescriber Lists': 'high_value_prescriber_entries',
                     'Competitor Target Lists': 'competitor_target_entries'
                 }
-                
                 entry_table = table_mapping.get(subdomain_name)
                 print(f"[DEBUG GET_LIST_DETAIL] Entry table: {entry_table}")
-                
+
                 if entry_table:
-                    # Get all items for this version
-                    print(f"[DEBUG GET_LIST_DETAIL] Querying {entry_table} for version_id={current_version['version_id']}")
-                    items_resp = sb.table(entry_table).select('*').eq('version_id', current_version['version_id']).execute()
-                    print(f"[DEBUG GET_LIST_DETAIL] Items found: {len(items_resp.data) if items_resp.data else 0}")
-                    
-                    if items_resp.data:
+                    items_data = []
+
+                    # Try current version first
+                    if current_version:
+                        items_resp = sb.table(entry_table).select('*').eq('version_id', current_version['version_id']).execute()
+                        items_data = items_resp.data or []
+                        print(f"[DEBUG GET_LIST_DETAIL] Items from current version: {len(items_data)}")
+
+                    # Fallback: try all versions for this list_request
+                    if not items_data:
+                        all_ver_resp = sb.table('list_versions').select('version_id').eq('request_id', list_id).execute()
+                        all_version_ids = [v['version_id'] for v in (all_ver_resp.data or [])]
+                        if all_version_ids:
+                            items_resp = sb.table(entry_table).select('*').in_('version_id', all_version_ids).execute()
+                            items_data = items_resp.data or []
+                            print(f"[DEBUG GET_LIST_DETAIL] Items from all versions: {len(items_data)}")
+
+                    # Final fallback: show empty rather than ALL entries from the table
+                    if not items_data:
+                        print(f"[DEBUG GET_LIST_DETAIL] No entries found for this request's versions")
+
+                    if items_data:
                         list_data['current_snapshot'] = {
-                            'version_id': current_version['version_id'],
-                            'version_number': current_version['version_number'],
-                            'items': items_resp.data
+                            'version_id': current_version['version_id'] if current_version else None,
+                            'version_number': current_version['version_number'] if current_version else 1,
+                            'items': items_data
                         }
-                        print(f"[DEBUG GET_LIST_DETAIL] Added current_snapshot with {len(items_resp.data)} items")
-                    else:
-                        print(f"[DEBUG GET_LIST_DETAIL] No items found in response")
+                        print(f"[DEBUG GET_LIST_DETAIL] Added current_snapshot with {len(items_data)} items")
         else:
-            print(f"[DEBUG GET_LIST_DETAIL] No version found for this list")
+            print(f"[DEBUG GET_LIST_DETAIL] No version found, trying direct table fetch")
+            # No version at all — do a direct fetch from the entry table by subdomain
+            if subdomain_name:
+                table_mapping2 = {
+                    'Target Lists': 'target_list_entries',
+                    'Call Lists': 'call_list_entries',
+                    'Formulary Decision-Maker Lists': 'formulary_decision_entries',
+                    'IDN/Health System Lists': 'idn_health_system_entries',
+                    'Event Invitation Lists': 'event_invitation_entries',
+                    'Digital Engagement Lists': 'digital_engagement_entries',
+                    'High-Value Prescriber Lists': 'high_value_prescriber_entries',
+                    'Competitor Target Lists': 'competitor_target_entries'
+                }
+                entry_table2 = table_mapping2.get(subdomain_name)
+                if entry_table2:
+                    items_resp2 = sb.table(entry_table2).select('*').execute()
+                    if items_resp2.data:
+                        list_data['current_snapshot'] = {'version_id': None, 'version_number': 1, 'items': items_resp2.data}
         
         print(f"[DEBUG GET_LIST_DETAIL] Returning list_data with keys: {list_data.keys()}")
         return list_data

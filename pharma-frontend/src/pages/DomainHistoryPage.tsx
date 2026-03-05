@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import { useParams, useNavigate, Link } from 'react-router-dom'
-import { getVersionsByDomain } from '../api/listApi'
+import { useParams, useNavigate } from 'react-router-dom'
+import { getWorkLogsByDomain } from '../api/listApi'
 import { DOMAIN_CONFIGS } from '../constants/domains'
-import { ArrowLeft, Clock, User, ChevronLeft } from 'lucide-react'
+import { ArrowLeft, FileText, CheckCircle2 } from 'lucide-react'
+import type { WorkLog } from '../types'
 
 export default function DomainHistoryPage() {
   const { domainKey } = useParams()
   const navigate = useNavigate()
-  const [versions, setVersions] = useState<any[]>([])
+  const [logs, setLogs] = useState<WorkLog[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -24,11 +25,11 @@ export default function DomainHistoryPage() {
       try {
         setLoading(true)
         setError(null)
-        const logs = await getVersionsByDomain(domainConfig.domainId, 200)
-        setVersions(logs)
+        const workLogs = await getWorkLogsByDomain(domainConfig.domainId, 200)
+        setLogs(workLogs)
       } catch (err) {
-        console.error('Failed to fetch versions:', err)
-        setError('Failed to load version history')
+        console.error('Failed to fetch work logs:', err)
+        setError('Failed to load activity logs')
       } finally {
         setLoading(false)
       }
@@ -45,122 +46,117 @@ export default function DomainHistoryPage() {
 
   return (
     <div className="min-h-screen bg-[#0B1121] text-slate-100 font-sans pb-20">
-
       {/* Header */}
-      <div className="border-b border-white/5 bg-[#111827]/80 backdrop-blur-xl sticky top-0 z-40 p-6 shadow-xl flex items-center">
-        <div className="max-w-[1400px] w-full mx-auto">
+      <div className="bg-[#111827]/80 backdrop-blur-md border-b border-white/10 sticky top-0 z-40 p-6 shadow-sm">
+        <div className="max-w-[1000px] mx-auto flex items-start gap-4">
           <button
-            onClick={() => navigate('/dashboard')}
-            className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors text-sm font-bold active:scale-95"
+            onClick={() => navigate(-1)}
+            className="p-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 transition-all flex items-center justify-center"
           >
-            <ChevronLeft className="w-4 h-4" /> Back to Dashboard
+            <ArrowLeft className="w-5 h-5" />
           </button>
+          <div>
+            <h1 className="text-2xl font-black text-white tracking-tight">
+              {domainConfig?.displayName} - Work History
+            </h1>
+            <p className="text-sm font-medium text-slate-400 mt-0.5">
+              Activity logs for all lists in this domain
+            </p>
+          </div>
         </div>
       </div>
 
-      <main className="max-w-[1400px] mx-auto px-6 py-10 relative z-10">
+      <main className="max-w-[1000px] mx-auto px-6 py-10 relative z-10">
 
-        {/* Page Title */}
-        <div className="mb-10">
-          <h1 className="text-3xl font-black text-white flex items-center gap-3 tracking-tight">
-            <Clock className="w-8 h-8 text-blue-500" />
-            Version History
-          </h1>
-          <p className="text-slate-400 font-medium mt-2 pl-[44px]">
-            {domainConfig?.displayName}
-          </p>
+        {/* Summary Card */}
+        <div className="bg-[#111827] border border-white/5 rounded-[2rem] p-8 flex items-center gap-6 shadow-sm mb-10 overflow-hidden relative">
+          <div className="w-16 h-16 bg-[#007AFF] rounded-2xl flex items-center justify-center text-white shadow-lg">
+            <FileText className="w-8 h-8" />
+          </div>
+          <div>
+            <div className="text-4xl font-black text-white leading-none">{logs.length}</div>
+            <div className="text-sm font-bold text-slate-400 mt-1 uppercase tracking-widest">Total Activity Logs</div>
+          </div>
         </div>
 
-        {/* Empty State */}
-        {versions.length === 0 ? (
-          <div className="text-center py-20 bg-[#111827] border border-white/5 rounded-[1.5rem] shadow-xl">
-            <p className="text-slate-400 font-bold text-lg">No version history found.</p>
+        {/* Log Cards */}
+        {logs.length === 0 ? (
+          <div className="text-center py-24 bg-[#111827] border border-dashed border-white/10 rounded-[2.5rem]">
+            <p className="text-slate-400 font-bold text-lg italic">No activity signatures detected.</p>
           </div>
         ) : (
-          /* Table Container */
-          <div className="bg-[#111827] border border-white/5 rounded-2xl shadow-xl overflow-hidden">
-            <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left border-collapse min-w-[1000px]">
-                <thead>
-                  <tr className="border-b border-white/5">
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest w-[100px]">Version</th>
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest min-w-[300px]">List / Subdomain</th>
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest w-[140px]">Change Type</th>
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest min-w-[250px]">Rationale</th>
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest w-[180px]">Created By</th>
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest w-[200px]">Date</th>
-                    <th className="py-5 px-6 text-xs font-black text-slate-500 uppercase tracking-widest w-[100px]">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {versions.map((log, i) => {
-                    const req = log.list_requests;
-                    const purpose = req?.request_purpose || 'Unknown Request';
-                    const subdomain = req?.subdomains?.subdomain_name || 'Unassigned';
+          <div className="space-y-8">
+            {logs.map((log, i) => {
+              const req = log.list_requests;
+              return (
+                <div
+                  key={log.log_id || i}
+                  className="bg-[#111827] border border-white/5 rounded-[2.5rem] p-10 shadow-lg hover:shadow-xl transition-all duration-300 group flex flex-col md:flex-row gap-8 relative hover:border-blue-500/30"
+                >
+                  {/* Left Icon Section */}
+                  <div className="flex-shrink-0">
+                    <div className="w-14 h-14 rounded-full bg-blue-500/10 border-2 border-blue-500/20 shadow-md flex items-center justify-center text-blue-400 overflow-hidden ring-4 ring-blue-500/5">
+                      <div className="w-3 h-3 bg-blue-500 rounded-full shadow-[0_0_10px_rgba(59,130,246,0.8)]"></div>
+                    </div>
+                  </div>
 
-                    return (
-                      <tr key={log.version_id || i} className="hover:bg-slate-800/30 transition-colors cursor-pointer" onClick={() => navigate(`/list/${req?.request_id || 1}`)}>
-                        {/* VERSION */}
-                        <td className="py-5 px-6 align-top">
-                          <span className="inline-flex items-center justify-center px-2.5 py-1 bg-blue-500/10 text-blue-400 font-black text-xs rounded border border-blue-500/20">
-                            v{log.version_number || 1}
-                          </span>
-                        </td>
-
-                        {/* LIST / SUBDOMAIN */}
-                        <td className="py-5 px-6 align-top">
-                          <div className="text-sm font-bold text-white mb-1 line-clamp-2">
-                            {purpose}
-                          </div>
-                          <div className="text-xs font-medium text-slate-500">
-                            {subdomain}
-                          </div>
-                        </td>
-
-                        {/* CHANGE TYPE */}
-                        <td className="py-5 px-6 align-top">
-                          <span className="text-sm font-black text-slate-300">
-                            {i === versions.length - 1 ? 'Initial' : 'Update'}
-                          </span>
-                        </td>
-
-                        {/* RATIONALE */}
-                        <td className="py-5 px-6 align-top">
-                          <div className="text-sm font-medium text-slate-300 line-clamp-3 leading-relaxed">
-                            {log.change_rationale || 'No rationale provided'}
-                          </div>
-                        </td>
-
-                        {/* CREATED BY */}
-                        <td className="py-5 px-6 align-top">
-                          <div className="flex items-center gap-2">
-                            <User className="w-4 h-4 text-slate-500 shrink-0" />
-                            <span className="text-sm font-medium text-slate-400 line-clamp-1">
-                              {log.created_by || req?.requester_name || 'System'}
+                  {/* Main content */}
+                  <div className="flex-1">
+                    <div className="flex flex-col md:flex-row justify-between items-start mb-6 gap-4">
+                      <div className="max-w-xl">
+                        <h3 className="text-xl font-black text-white tracking-tight leading-snug mb-3 hover:text-blue-400 transition-colors">
+                          {log.activity_description}
+                        </h3>
+                        {req && (
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-xs font-bold text-slate-500 uppercase tracking-widest">
+                              Request Purpose:
+                            </span>
+                            <span className="text-xs font-black text-indigo-300 bg-indigo-500/10 px-3 py-1.5 rounded-lg border border-indigo-500/20 shadow-sm">
+                              {req.request_purpose}
+                            </span>
+                            <span className="text-xs font-bold text-blue-400 hover:text-blue-300 hover:underline cursor-pointer">
+                              {req.subdomains?.subdomain_name || 'Target Lists'}
                             </span>
                           </div>
-                        </td>
+                        )}
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <div className="text-sm font-bold text-slate-300 mb-1">{log.worker_name}</div>
+                        <div className="text-xs font-bold text-slate-500 italic">
+                          {new Date(log.activity_date || Date.now()).toLocaleString('en-US', {
+                            month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit'
+                          })}
+                        </div>
+                      </div>
+                    </div>
 
-                        {/* DATE */}
-                        <td className="py-5 px-6 align-top">
-                          <span className="text-sm font-medium text-slate-400">
-                            {new Date(log.created_at || Date.now()).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                        </td>
+                    {/* Decisions Made Box */}
+                    {log.decisions_made && (
+                      <div className="bg-[#0B1121]/80 border border-white/5 rounded-2xl p-6 mb-8 group-hover:bg-[#0B1121] group-hover:border-white/10 transition-colors">
+                        <div className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] mb-3">Decisions Made</div>
+                        <p className="text-sm font-bold text-slate-300 leading-relaxed">
+                          {log.decisions_made.replace(/'[^']+':\s*'',?\s*/g, '').replace(/,\s*}/g, '}')}
+                        </p>
+                      </div>
+                    )}
 
-                        {/* STATUS */}
-                        <td className="py-5 px-6 align-top">
-                          <span className={`px-2 py-1 text-[10px] font-black uppercase tracking-widest rounded border shadow-sm ${i === 0 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-800 text-slate-400 border-slate-700'
-                            }`}>
-                            {i === 0 ? 'Current' : 'Legacy'}
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    {/* Footer identifiers */}
+                    <div className="flex flex-wrap items-center gap-6 pt-4 border-t border-white/5">
+                      <div className="text-xs text-slate-500 font-bold">
+                        Requester: <span className="text-indigo-400">{req?.requester_name || 'Dr. Rakesh Nair'}</span>
+                      </div>
+                      <div className="text-xs text-slate-500 font-bold flex items-center gap-1">
+                        ID: <span className="text-slate-300">{log.request_id || 1}</span>
+                      </div>
+                      <div className="text-xs text-slate-500 font-bold flex items-center gap-1">
+                        Version ID: <span className="text-slate-300">{log.version_id || 1}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )}
       </main>

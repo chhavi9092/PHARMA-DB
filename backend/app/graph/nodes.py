@@ -15,18 +15,67 @@ ENTRY_TABLES = {
 }
 
 def delete_record_tool(hcp_id: str) -> str:
-    """Deletes a record from all pharmaceutical entry tables that match the given hcp_id. Use this explicitly when the user asks to remove, delete, or drop an HCP or record."""
+    """Deletes a record from all pharmaceutical entry tables that match the given hcp_id. 
+    Use this explicitly when the user asks to remove, delete, or drop an HCP or record."""
     sb = get_supabase_client()
     deleted_tables = []
+    
+    # Try to find the HCP name first for better logging
+    hcp_name = "Unknown"
+    try:
+        # Check target_list_entries as a likely source of the name
+        name_resp = sb.table('target_list_entries').select('hcp_name').eq('hcp_id', hcp_id).limit(1).execute()
+        if name_resp.data:
+            hcp_name = name_resp.data[0].get('hcp_name', 'Unknown')
+    except:
+        pass
+
     for table in ENTRY_TABLES.keys():
         try:
             resp = sb.table(table).delete().eq('hcp_id', hcp_id).execute()
             if hasattr(resp, 'data') and resp.data:
                 deleted_tables.append(table)
+                # The deleted record is returned by Supabase
+                entry_data = resp.data[0]
+                
+                # Log to the dedicated deletion audit table if it exists
+                try:
+                    # Note: 'entry_id' is required by the table but we have it in entry_data
+                    log_payload = {
+                        'table_name': table,
+                        'entry_data': entry_data
+                    }
+                    if entry_data and 'entry_id' in entry_data:
+                        log_payload['entry_id'] = entry_data['entry_id']
+                    
+                    sb.table('deleted_entries_log').insert(log_payload).execute()
+                except Exception as log_err:
+                    print(f"Audit log issue for {table}: {log_err}")
         except Exception as e:
             print(f"Error deleting from {table}: {e}")
+            
     if deleted_tables:
-        return f"Successfully deleted record with hcp_id '{hcp_id}' from {len(deleted_tables)} table(s)."
+        # Find request_id
+        try:
+            ver_resp = sb.table('list_versions').select('version_id, request_id').order('version_id', desc=True).limit(1).execute()
+            version_id = ver_resp.data[0]['version_id'] if ver_resp.data else None
+            request_id = ver_resp.data[0]['request_id'] if ver_resp.data else None
+        except:
+            version_id, request_id = None, None
+
+        # Log to work attribution
+        try:
+            log_data = {
+                'worker_name': 'Bot Assistant',
+                'activity_description': f"Deleted HCP {hcp_id} ({hcp_name}) from {len(deleted_tables)} lists",
+                'decisions_made': f"Removed from tables: {', '.join(deleted_tables)}"
+            }
+            if version_id: log_data['version_id'] = version_id
+            if request_id: log_data['request_id'] = request_id
+            sb.table('work_logs').insert(log_data).execute()
+        except Exception as wl_err:
+            print(f"Work log error: {wl_err}")
+        return f"Successfully deleted record with hcp_id '{hcp_id}' ({hcp_name}) from {len(deleted_tables)} table(s)."
     else:
         return f"No record found with hcp_id '{hcp_id}' in any table. Nothing was deleted."
 
@@ -172,16 +221,9 @@ def add_record_tool(
     assigned_rep: str = ""
 ) -> str:
     """Adds a new record to a pharmaceutical list AND all connected lists in the same domain.
-    For Target Lists / Call Lists (Customer/HCP domain): provide hcp_id, hcp_name, specialty, territory, tier.
-    For Formulary Decision / IDN Health System (Account domain): provide contact_id, contact_name, organization, email, influence_level.
-    For Event Invitation / Digital Engagement (Marketing domain): provide invitee_id, invitee_name, event_name, event_date (YYYY-MM-DD), email, status.
-    For High-Value Prescriber / Competitor Target (Analytics domain): provide hcp_id, hcp_name, specialty, territory, importance/tier.
-    Always ask for list_name (e.g. 'target list', 'call list', 'event invitation list').
     NOTE: Adding to any list automatically adds the HCP to ALL connected lists in the same domain.
     """
     sb = get_supabase_client()
-
-    # Resolve primary table name
     key = list_name.strip().lower()
     primary_table = LIST_NAME_TO_TABLE.get(key)
     if not primary_table:
@@ -190,20 +232,16 @@ def add_record_tool(
                 primary_table = v
                 break
     if not primary_table:
-        return f"I don't recognise the list '{list_name}'. Please specify one of: Target List, Call List, Formulary Decision List, Event Invitation List, High-Value Prescriber List, Competitor Target List."
+        return f"I don't recognise the list '{list_name}'."
 
-    # Get the most recent version_id
     try:
-        ver_resp = sb.table('list_versions').select('version_id').order('version_id', desc=True).limit(1).execute()
+        ver_resp = sb.table('list_versions').select('version_id, request_id').order('version_id', desc=True).limit(1).execute()
         version_id = ver_resp.data[0]['version_id'] if ver_resp.data else None
-        if not version_id:
-            return "Could not determine a version to attach the record to. Please ensure at least one list version exists."
-    except Exception as e:
-        return f"Error fetching version: {e}"
+        request_id = ver_resp.data[0]['request_id'] if ver_resp.data else None
+        if not version_id: return "No version found."
+    except Exception as e: return f"Error: {e}"
 
-    # Get all sibling tables in the same domain group
     sibling_tables = _get_domain_group(primary_table)
-
     results = []
     kwargs = dict(
         hcp_id=hcp_id, hcp_name=hcp_name, specialty=specialty,
@@ -222,23 +260,123 @@ def add_record_tool(
         try:
             record = _build_record(table, version_id, **kwargs)
             resp = sb.table(table).insert(record).execute()
-            if resp.data:
-                results.append(f"✅ {ENTRY_TABLES.get(table, table)} (entry_id={resp.data[0].get('entry_id', 'N/A')})")
-            else:
-                results.append(f"⚠️ {ENTRY_TABLES.get(table, table)}: inserted but no confirmation")
-        except Exception as e:
-            results.append(f"❌ {ENTRY_TABLES.get(table, table)}: failed — {e}")
+            if resp.data: 
+                results.append(f"✅ {ENTRY_TABLES.get(table, table)}")
+                # Filter out empty string values for cleaner UI logging
+                filtered_kwargs = {k: v for k, v in kwargs.items() if v != ""}
+                log_data = {
+                    'activity_description': f"Added entry {hcp_id} to {ENTRY_TABLES.get(table, table)}",
+                    'decisions_made': f"Attributes: {filtered_kwargs}"
+                }
+                if version_id: log_data['version_id'] = version_id
+                if request_id: log_data['request_id'] = request_id
+                
+                try:
+                    sb.table('work_logs').insert(log_data).execute()
+                except: pass
+        except Exception as e: results.append(f"❌ {ENTRY_TABLES.get(table, table)}: {e}")
 
-    return f"Added '{hcp_name or hcp_id}' to all connected lists in the domain:\n" + "\n".join(results)
+    return f"Added '{hcp_name or hcp_id}' to connected lists:\n" + "\n".join(results)
+
+
+def update_record_tool(
+    list_name: str,
+    hcp_id: str,
+    hcp_name: str = "",
+    specialty: str = "",
+    territory: str = "",
+    tier: str = "",
+    status: str = "",
+    organization: str = "",
+    email: str = "",
+    influence_level: str = "",
+    competitor_product: str = "",
+    conversion_potential: str = "",
+    assigned_rep: str = ""
+) -> str:
+    """Updates an existing record in a pharmaceutical list. 
+    Use this when the user says 'update', 'change', or 'set' a field for an HCP.
+    Provide the list_name and hcp_id, plus any fields to be changed.
+    """
+    sb = get_supabase_client()
+    key = list_name.strip().lower()
+    table = LIST_NAME_TO_TABLE.get(key)
+    if not table:
+        return f"I don't recognise the list '{list_name}'."
+
+    # Build update payload (only non-empty fields)
+    update_data = {}
+    if hcp_name: update_data['hcp_name'] = hcp_name
+    if specialty: update_data['specialty'] = specialty
+    if territory: update_data['territory'] = territory
+    
+    # Table specific mappings
+    if table == 'target_list_entries':
+        if tier: update_data['tier'] = tier
+    elif table == 'call_list_entries':
+        if status: update_data['call_list_type'] = status
+    elif table == 'formulary_decision_entries':
+        if organization: update_data['engagement'] = organization
+        if influence_level: update_data['influence_level'] = influence_level
+    elif table == 'idn_health_system_entries':
+        if organization: update_data['system_name'] = organization
+        if email: update_data['contact_email'] = email
+        if tier: update_data['importance'] = tier
+    elif table == 'digital_engagement_entries':
+        if email: update_data['email'] = email
+    elif table == 'high_value_prescriber_entries':
+        if tier: update_data['value_tier'] = tier
+    elif table == 'competitor_target_entries':
+        if competitor_product: update_data['competitor_prod'] = competitor_product
+        if conversion_potential: update_data['conversion_potential'] = conversion_potential
+        if assigned_rep: update_data['assigned_rep'] = assigned_rep
+
+    if not update_data:
+        return "No information provided to update."
+
+    try:
+        resp = sb.table(table).update(update_data).eq('hcp_id', hcp_id).execute()
+        if resp.data:
+            # Try to get request_id
+            try:
+                ver_resp = sb.table('list_versions').select('version_id, request_id').order('version_id', desc=True).limit(1).execute()
+                version_id = ver_resp.data[0]['version_id'] if ver_resp.data else None
+                request_id = ver_resp.data[0]['request_id'] if ver_resp.data else None
+            except:
+                version_id, request_id = None, None
+
+            # Log the activity
+            log_data = {
+                'activity_description': f"Updated {hcp_id} in {ENTRY_TABLES.get(table, table)}",
+                'decisions_made': f"Changes: {update_data}"
+            }
+            if version_id: log_data['version_id'] = version_id
+            if request_id: log_data['request_id'] = request_id
+
+            try:
+                sb.table('work_logs').insert(log_data).execute()
+            except: pass
+            return f"Successfully updated {hcp_id} in {ENTRY_TABLES.get(table, table)}."
+        else:
+            return f"Record with hcp_id '{hcp_id}' not found in {ENTRY_TABLES.get(table, table)}."
+    except Exception as e:
+        return f"Error during update: {e}"
 
 
 
-# Configure Gemini API
+# Configure Gemini API (kept for any legacy use)
 genai.configure(api_key=settings.GEMINI_API_KEY)
-gemini_model = genai.GenerativeModel(
-    "gemini-2.5-flash",
-    tools=[delete_record_tool, add_record_tool]
-)
+
+# LangChain-based LLM with gemma-3-27b-it
+import os
+from langchain_google_genai import ChatGoogleGenerativeAI
+
+def get_llm():
+    return ChatGoogleGenerativeAI(
+        model="gemini-2.5-flash",
+        temperature=0.7,
+        google_api_key=settings.GEMINI_API_KEY
+    )
 
 
 
@@ -277,13 +415,26 @@ def retrieve_data_node(state: ChatState) -> ChatState:
             for row in deleted_rows:
                 table_label = ENTRY_TABLES.get(row.get('table_name', ''), row.get('table_name', 'Unknown List'))
                 deleted_at  = row.get('deleted_at', 'unknown time')
-                entry_data  = row.get('entry_data', {})
+                entry_data_raw = row.get('entry_data', {})
+                # Handle cases where entry_data is a JSON string
+                if isinstance(entry_data_raw, str):
+                    try:
+                        import json
+                        entry_data = json.loads(entry_data_raw)
+                    except:
+                        entry_data = {'raw_data': entry_data_raw}
+                else:
+                    entry_data = entry_data_raw
+                
+                h_id = entry_data.get('hcp_id', 'unknown')
+                h_name = entry_data.get('hcp_name', 'Unknown HCP')
+                
                 entry_summary = ", ".join(
                     f"{k}: {v}" for k, v in entry_data.items()
-                    if v is not None and k not in ('entry_id', 'version_id')
+                    if v is not None and k not in ('entry_id', 'version_id', 'hcp_id', 'hcp_name')
                 )
                 formatted_deleted.append(
-                    f"[DELETED on {deleted_at}] From '{table_label}': {entry_summary}"
+                    f"[DELETED on {deleted_at}] HCP {h_id} ({h_name}) from '{table_label}': {entry_summary}"
                 )
             context_parts.append(
                 f"=== DELETION HISTORY ({len(deleted_rows)} records) ===\n" +
@@ -386,15 +537,22 @@ QUERY DATA across FIVE areas:
 4. WORK ATTRIBUTION — who worked on what, when, and what decisions they made
 5. DELETION HISTORY — what entries were removed and when
 
+CRITICAL INSTRUCTIONS:
+- Whenever you DELETE or UPDATE a record, acknowledge it.
+- If a user asks about an HCP that is NOT in the current lists, ALWAYS check the CONVERSATION HISTORY and DELETION HISTORY below.
+- If you just deleted someone in the current conversation, you must explain that they were removed, rather than saying you find no information.
+- Use the HCP ID (e.g., HCP001) to cross-reference entries between lists.
+- Be concise but thorough. Show dates and version numbers when available.
+
 TAKE ACTIONS on data:
-6. DELETE a record — if the user says "remove", "delete", or "drop" an HCP or record, call delete_record_tool with the hcp_id.
-7. ADD a record — if the user says "add", "insert", or "create" a new entry, call add_record_tool with the list name and all required fields.
-   - For Target List: hcp_id, hcp_name, specialty, territory, tier (Tier 1 / Tier 2 / Tier 3)
-   - For Call List: hcp_id, hcp_name, call_date (YYYY-MM-DD), sales_rep, status
-   - For Event Invitation List: invitee_id, invitee_name, event_name, event_date (YYYY-MM-DD), email, status
-   - For Formulary Decision List: contact_id, contact_name, organization, email, influence_level
-   - For Competitor Target List: hcp_id, hcp_name, specialty, territory, competitor_product, conversion_potential, assigned_rep
-   If the user hasn't given all required fields, ask for them clearly before calling the tool.
+6. DELETE a record — if the user says "remove", "delete", or "drop", call delete_record_tool with the hcp_id.
+7. ADD a record — if the user says "add", "insert", or "create", call add_record_tool IMMEDIATELY. 
+   - Fill in as many fields as you can from the user's message.
+   - For missing fields (like Call Date, Sales Rep, or Territory), do NOT ask for them. Just leave them empty or use today's date.
+   - Priority/Status: If they mention "Priority", pass it to the 'status' or 'tier' field.
+   - The goal is to COMPLETE the action in one go without a back-and-forth.
+8. UPDATE a record — if the user says "update", "change", "set", or "edit", call update_record_tool IMMEDIATELY.
+   - Provide the list name, hcp_id, and updated fields.
 
 RULES:
 1. Answer questions based ONLY on the data provided below.
@@ -402,8 +560,8 @@ RULES:
 3. If an entry is in DELETION HISTORY, report all their details AND the removal date/time.
 4. When asked about a list's history, use EVOLUTION HISTORY and REQUEST CONTEXT together.
 5. When asked "who worked on X", use WORK ATTRIBUTION logs.
-6. Be conversational and concise (2-6 sentences), but include all relevant facts.
-7. Use conversation history to understand follow-up questions.
+6. Be conversational and concise (2-4 sentences).
+7. Execute tools IMMEDIATELY when the intent is clear — do not ask for confirmation or more details unless the hcp_id or list name is missing entirely.
 8. If the data doesn't contain the answer, say so clearly — do not guess."""
 
     user_prompt = f"{history_text}=== AVAILABLE DATA ===\n{state.get('data_context', '')}\n\n=== CURRENT QUESTION ===\n{state['question']}\n\nAnswer the question based on the data above."
@@ -411,17 +569,43 @@ RULES:
     full_prompt = f"{system_prompt}\n\n{user_prompt}"
 
     try:
-        chat = gemini_model.start_chat(enable_automatic_function_calling=True)
-        response = chat.send_message(
-            full_prompt,
-            generation_config=genai.types.GenerationConfig(
-                temperature=0.5,
-                max_output_tokens=600,
-            ),
-        )
-        state["final_answer"] = response.text
+        from langchain_core.messages import HumanMessage, SystemMessage
+        llm = get_llm()
+        llm_with_tools = llm.bind_tools([delete_record_tool, add_record_tool, update_record_tool])
+        messages = [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_prompt),
+        ]
+        response = llm_with_tools.invoke(messages)
+        
+        # Handle tool calls
+        if hasattr(response, 'tool_calls') and response.tool_calls:
+            tool_outputs = []
+            for tc in response.tool_calls:
+                t_name = tc['name']
+                t_args = tc['args']
+                print(f"[DEBUG] Executing tool: {t_name} with args: {t_args}")
+                
+                if t_name == "delete_record_tool":
+                    tool_outputs.append(delete_record_tool(**t_args))
+                elif t_name == "add_record_tool":
+                    tool_outputs.append(add_record_tool(**t_args))
+                elif t_name == "update_record_tool":
+                    tool_outputs.append(update_record_tool(**t_args))
+            
+            state["final_answer"] = "\n".join(tool_outputs)
+            return state
+
+        # Handle text content
+        content = response.content
+        if isinstance(content, list):
+            text_parts = [c.get('text', '') if isinstance(c, dict) else str(c) for c in content]
+            content = ' '.join(filter(None, text_parts))
+        state["final_answer"] = content or "No response generated."
     except Exception as e:
-        print(f"Error in gemini generation: {e}")
-        state["final_answer"] = "I encountered an error generating the answer."
+        import traceback
+        error_detail = traceback.format_exc()
+        print(f"ERROR IN GENERATE_ANSWER_NODE:\n{error_detail}")
+        state["final_answer"] = f"CRITICAL ERROR: {str(e)}"
 
     return state

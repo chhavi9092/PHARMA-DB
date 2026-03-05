@@ -1,9 +1,0 @@
-fastapi
-uvicorn[standard]
-pydantic
-pydantic-settings
-python-dotenv
-supabase
-python-multipart
-google-generativeai
-langgraph

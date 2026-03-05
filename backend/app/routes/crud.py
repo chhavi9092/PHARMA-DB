@@ -526,24 +526,121 @@ def delete_idn_health_system_entries(item_id: int, x_user_name: Optional[str] = 
 routers.append(idn_health_system_entries_router)
 
 list_requests_router = APIRouter(prefix='/list_requests', tags=['list_requests'])
+
+# subdomain name → entry table mapping
+_SUBDOMAIN_TABLE_MAP = {
+    'Target Lists': 'target_list_entries',
+    'Call Lists': 'call_list_entries',
+    'Formulary Decision-Maker Lists': 'formulary_decision_entries',
+    'IDN/Health System Lists': 'idn_health_system_entries',
+    'Event Invitation Lists': 'event_invitation_entries',
+    'Digital Engagement Lists': 'digital_engagement_entries',
+    'High-Value Prescriber Lists': 'high_value_prescriber_entries',
+    'Competitor Target Lists': 'competitor_target_entries',
+}
+
+# entry table → the column that holds the HCP/person name
+_TABLE_NAME_COL = {
+    'target_list_entries': 'hcp_name',
+    'call_list_entries': 'hcp_name',
+    'formulary_decision_entries': 'designation',
+    'idn_health_system_entries': 'system_name',
+    'event_invitation_entries': 'event_name',
+    'digital_engagement_entries': 'contact_id',
+    'high_value_prescriber_entries': 'hcp_name',
+    'competitor_target_entries': 'hcp_id',
+}
+
+def _attach_hcp_names(sb, items: list) -> list:
+    """For each list_request, fetch the first 5 HCP names directly from the entry table."""
+    for item in items:
+        try:
+            subdomain_info = item.get('subdomains') or item.get('subdomain') or {}
+            subdomain_name = subdomain_info.get('subdomain_name', '')
+            entry_table = _SUBDOMAIN_TABLE_MAP.get(subdomain_name)
+            name_col = _TABLE_NAME_COL.get(entry_table or '')
+
+            if not entry_table or not name_col:
+                item['hcp_names'] = []
+                continue
+
+            # Try to get names for THIS specific request first
+            try:
+                request_id = item.get('request_id')
+                if request_id:
+                    ver_resp = sb.table('list_versions') \
+                        .select('version_id') \
+                        .eq('request_id', request_id) \
+                        .execute()
+                    version_ids = [v['version_id'] for v in (ver_resp.data or [])]
+
+                    if version_ids:
+                        entries_resp = sb.table(entry_table) \
+                            .select(name_col) \
+                            .in_('version_id', version_ids) \
+                            .limit(10).execute()
+                        names = [e[name_col] for e in (entries_resp.data or []) if e.get(name_col)]
+                        if names:
+                            item['hcp_names'] = list(dict.fromkeys(names)) # deduplicate
+                            continue
+
+                # Fallback to subdomain-wide if no request-specific entries found
+                subdomain_id = subdomain_info.get('subdomain_id')
+                if subdomain_id:
+                    req_ids_resp = sb.table('list_requests') \
+                        .select('request_id') \
+                        .eq('subdomain_id', subdomain_id) \
+                        .execute()
+                    req_ids = [r['request_id'] for r in (req_ids_resp.data or [])]
+
+                    if req_ids:
+                        ver_resp = sb.table('list_versions') \
+                            .select('version_id') \
+                            .in_('request_id', req_ids) \
+                            .execute()
+                        version_ids = [v['version_id'] for v in (ver_resp.data or [])]
+
+                        if version_ids:
+                            entries_resp = sb.table(entry_table) \
+                                .select(name_col) \
+                                .in_('version_id', version_ids) \
+                                .limit(5).execute()
+                            names = [e[name_col] for e in (entries_resp.data or []) if e.get(name_col)]
+                            if names:
+                                item['hcp_names'] = names
+                                continue
+
+                # Fallback: just grab the first 5 entries from the table directly
+                entries_resp = sb.table(entry_table).select(name_col).limit(5).execute()
+                item['hcp_names'] = [e[name_col] for e in (entries_resp.data or []) if e.get(name_col)]
+            except Exception:
+                entries_resp = sb.table(entry_table).select(name_col).limit(5).execute()
+                item['hcp_names'] = [e[name_col] for e in (entries_resp.data or []) if e.get(name_col)]
+
+        except Exception:
+            item['hcp_names'] = []
+    return items
+
 @list_requests_router.get('/', response_model=List[Dict[str, Any]])
 def list_list_requests(limit: int = 100, subdomain_id: Optional[int] = None, domain_id: Optional[int] = None):
     sb = _get_supabase()
     try:
-        # If domain_id is provided, join with subdomains to filter
         if domain_id is not None:
             query = sb.table('list_requests').select('*, subdomains(*)')
             resp = query.limit(limit).execute()
             data = resp.data if hasattr(resp, 'data') else resp
-            # Filter by domain_id from joined subdomain data
-            filtered_data = [item for item in data if item.get('subdomains') and item['subdomains'].get('domain_id') == domain_id]
-            return filtered_data
+            filtered_data = [
+                item for item in data
+                if item.get('subdomains') and item['subdomains'].get('domain_id') == domain_id
+            ]
+            return _attach_hcp_names(sb, filtered_data)
         else:
-            query = sb.table('list_requests').select('*')
+            query = sb.table('list_requests').select('*, subdomains(*)')
             if subdomain_id is not None:
                 query = query.eq('subdomain_id', subdomain_id)
             resp = query.limit(limit).execute()
-            return resp.data if hasattr(resp, 'data') else resp
+            data = resp.data if hasattr(resp, 'data') else resp
+            return _attach_hcp_names(sb, data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

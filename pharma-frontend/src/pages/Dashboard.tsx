@@ -58,6 +58,12 @@ const Dashboard = () => {
 
           <div className="flex items-center gap-4">
             <button
+              onClick={() => navigate('/architecture')}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600/20 to-pink-600/20 border border-purple-500/30 text-purple-300 hover:text-white hover:border-purple-500/60 transition-all font-black text-[10px] uppercase tracking-widest flex items-center gap-2"
+            >
+              <Database className="w-4 h-4" /> View Architecture
+            </button>
+            <button
               onClick={handleRefresh}
               className={`p-2.5 rounded-xl bg-slate-800/50 border border-slate-700/50 text-slate-400 hover:text-white transition-all ${isRefreshing ? 'animate-spin' : ''}`}
             >

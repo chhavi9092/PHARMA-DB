@@ -11,6 +11,7 @@ import HistoryPage from './pages/HistoryPage'
 import DomainHistoryPage from './pages/DomainHistoryPage'
 import DomainVersionHistoryPage from './pages/DomainVersionHistoryPage'
 import RequestContextPage from './pages/RequestContextPage'
+import ArchitectureDiagram from './pages/ArchitectureDiagram'
 import SidebarListBot from './components/SidebarListBot'
 
 // Helper component for protected layouts
@@ -37,6 +38,7 @@ function ProtectedLayout() {
             <Route path="/domain/:domainKey/requests" element={<RequestContextPage />} />
             <Route path="/list/:id" element={<ListDetail />} />
             <Route path="/list/:id/history" element={<HistoryPage />} />
+            <Route path="/architecture" element={<ArchitectureDiagram />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </div>

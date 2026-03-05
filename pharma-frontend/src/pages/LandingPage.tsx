@@ -16,56 +16,40 @@ export default function LandingPage() {
             <div className="flex-[1.2] flex flex-col justify-center px-8 lg:px-24 py-16 lg:py-0 relative z-10">
                 <div className="max-w-3xl">
                     {/* Logo Section */}
-                    <div className="flex items-center gap-4 mb-12 animate-fadeIn">
-                        <div className="relative group">
-                            <div className="absolute -inset-1 bg-gradient-to-r from-indigo-500 to-blue-600 rounded-2xl blur opacity-40 group-hover:opacity-100 transition duration-1000 group-hover:duration-200"></div>
-                            <div className="relative flex items-center gap-1.5 bg-[#111827] p-2 rounded-2xl border border-white/10 shadow-2xl">
-                                <div className="w-5 h-10 bg-indigo-500 rounded-[4px] shadow-[0_0_20px_rgba(99,102,241,0.5)]"></div>
-                                <div className="w-5 h-10 bg-blue-500 rounded-[4px] shadow-[0_0_20px_rgba(59,130,246,0.5)]"></div>
-                                <div className="w-5 h-10 bg-emerald-500 rounded-[4px] shadow-[0_0_20px_rgba(52,211,153,0.5)]"></div>
-                            </div>
+                    <div className="flex items-center gap-3 mb-16 animate-fadeIn">
+                        <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/20">
+                            <span className="text-2xl font-black text-white">P</span>
                         </div>
-                        <div className="flex flex-col">
-                            <span className="text-3xl font-black tracking-tighter text-white uppercase italic leading-none">
-                                Pharma DB
-                            </span>
-                            <span className="text-[10px] font-black tracking-[0.4em] text-indigo-400 uppercase leading-none mt-1.5 ml-0.5">
-                                Neural Cluster v2.4
-                            </span>
-                        </div>
+                        <span className="text-2xl font-bold tracking-tight text-white">
+                            PharmaDB
+                        </span>
                     </div>
 
-                    <h1 className="text-[3.8rem] lg:text-[5.2rem] font-black tracking-tight mb-8 leading-[0.95] text-white animate-slideUp">
-                        Predictive Intelligence
-                        <span className="block text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-blue-400 to-emerald-400">
-                            for Modern Logistics.
-                        </span>
+                    <h1 className="text-[3.5rem] lg:text-[4.5rem] font-black tracking-tight mb-8 leading-[1.1] text-white animate-slideUp">
+                        Agentic Data <br />
+                        Intelligence for Modern <br />
+                        Pharma
                     </h1>
 
                     <p className="text-xl text-slate-400 mb-16 max-w-xl font-medium leading-relaxed animate-fadeIn" style={{ animationDelay: '200ms' }}>
-                        Transforming pharmaceutical list targeting with agentic AI models. Real-time insights, automated extraction, and secure neural processing.
+                        Automate processing, insight generation, and list targeting with state-of-the-art AI. Experience the future of pharmaceutical data management today.
                     </p>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-10 animate-fadeIn" style={{ animationDelay: '400ms' }}>
+                    <div className="flex flex-col gap-8 animate-fadeIn" style={{ animationDelay: '400ms' }}>
                         <Feature
-                            icon={<Cpu className="w-5 h-5 text-indigo-400" />}
-                            title="Neural Retrieval"
-                            description="Deep-learning optimized provider targeting."
+                            icon={<Zap className="w-5 h-5 text-amber-500" />}
+                            title="Instant Retrieval"
+                            description="Access high-value prescribers and IDNs in milliseconds."
                         />
                         <Feature
-                            icon={<Activity className="w-5 h-5 text-emerald-400" />}
-                            title="Vitals Sync"
-                            description="Real-time pharmaceutical data synchronization."
+                            icon={<Search className="w-5 h-5 text-blue-400" />}
+                            title="Precision Extraction"
+                            description="Leverage LangGraph and Gemini AI for 99% accuracy in data querying."
                         />
                         <Feature
-                            icon={<Globe className="w-5 h-5 text-blue-400" />}
-                            title="Global Secure Edge"
-                            description="Military-grade encryption for clinical data."
-                        />
-                        <Feature
-                            icon={<ShieldCheck className="w-5 h-5 text-amber-400" />}
-                            title="Entropy Lockdown"
-                            description="Advanced RBAC and audit-trail persistence."
+                            icon={<ShieldCheck className="w-5 h-5 text-emerald-400" />}
+                            title="Secure Collaboration"
+                            description="Integrated roles and precise access control powered by Clerk."
                         />
                     </div>
                 </div>

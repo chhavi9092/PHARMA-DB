@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { getListRequestsByDomain, getSubdomains } from '../api/listApi'
 import { DOMAIN_CONFIGS } from '../constants/domains'
 import type { ListSummary, Subdomain } from '../types'
-import { ArrowLeft, ClipboardList, User, CheckCircle2, ChevronRight, LayoutGrid } from 'lucide-react'
+import { ArrowLeft, ClipboardList, User, ChevronRight, LayoutGrid } from 'lucide-react'
 
 export default function RequestContextPage() {
   const { domainKey } = useParams()
@@ -171,20 +171,38 @@ export default function RequestContextPage() {
                           </div>
                         </div>
 
+                        <div className="flex items-center gap-2 text-xs font-black text-blue-400 uppercase tracking-widest mb-2">
+                          <User className="w-3.5 h-3.5" />
+                          <span>{request.requester_name || 'Unassigned'}</span>
+                        </div>
+
                         <h3 className="text-2xl font-black text-white mb-8 group-hover:text-blue-300 transition-colors tracking-tight">
                           {request.request_purpose}
                         </h3>
 
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 pt-6 border-t border-white/5">
-                          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-8 text-sm font-medium text-slate-400">
-                            <div className="flex items-center gap-2.5">
-                              <User className="w-4 h-4 text-slate-500" />
-                              <span>Requester: <span className="text-slate-200 font-bold">{request.requester_name || 'Unknown'}</span></span>
+                          <div className="flex flex-col gap-3">
+                            <div className="flex items-center gap-2 text-xs font-black text-slate-500 uppercase tracking-widest">
+                              <User className="w-3.5 h-3.5" />
+                              <span>HCPs in this list</span>
                             </div>
-                            <div className="hidden sm:block w-1.5 h-1.5 rounded-full bg-slate-700"></div>
-                            <div className="flex items-center gap-2.5">
-                              <CheckCircle2 className="w-4 h-4 text-slate-500" />
-                              <span>Assigned to: <span className="text-slate-200 font-bold">{request.assigned_to || 'Unassigned'}</span></span>
+                            <div className="flex flex-wrap gap-2">
+                              {((request as any).hcp_names?.length > 0) ? (
+                                <>
+                                  {((request as any).hcp_names as string[]).slice(0, 5).map((name, i) => (
+                                    <span key={i} className="px-3 py-1 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 rounded-full text-xs font-bold">
+                                      {name}
+                                    </span>
+                                  ))}
+                                  {(request as any).hcp_names.length > 5 && (
+                                    <span className="px-3 py-1 bg-slate-800 border border-slate-700 text-slate-400 rounded-full text-xs font-bold">
+                                      +{(request as any).hcp_names.length - 5} more
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-slate-600 text-xs italic">No entries yet</span>
+                              )}
                             </div>
                           </div>
                           <div className="text-sm font-black text-blue-400 hover:text-blue-300 flex items-center gap-1.5 transition-colors uppercase tracking-widest whitespace-nowrap">
