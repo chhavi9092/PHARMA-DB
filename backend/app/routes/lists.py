@@ -33,7 +33,7 @@ def get_lists(category: Optional[str] = None, subdomain_id: Optional[int] = None
         table_mapping = {
             'Target Lists': 'target_list_entries',
             'Call Lists': 'call_list_entries',
-            'Formulary Decision-Maker Lists': 'formulary_decision_maker_entries',
+            'Formulary Decision-Maker Lists': 'formulary_decision_entries',
             'IDN/Health System Lists': 'idn_health_system_entries',
             'Event Invitation Lists': 'event_invitation_entries',
             'Digital Engagement Lists': 'digital_engagement_entries',
@@ -69,6 +69,76 @@ def get_lists(category: Optional[str] = None, subdomain_id: Optional[int] = None
         return filtered_lists
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# ── Domain-scoped endpoints MUST be before /{list_id} to avoid greedy matching ──
+
+@router.get('/domain/{domain_id}/worklogs', response_model=List[Dict[str, Any]])
+def get_work_logs_by_domain(domain_id: int, limit: int = 100):
+    """
+    Get work logs for all lists in a specific domain.
+    Two-step: get subdomain IDs for domain → get request IDs → get work_logs.
+    """
+    sb = _get_supabase()
+    try:
+        sub_resp = sb.table('subdomains').select('subdomain_id').eq('domain_id', domain_id).execute()
+        subdomain_ids = [s['subdomain_id'] for s in (sub_resp.data or [])]
+        if not subdomain_ids:
+            return []
+        req_resp = sb.table('list_requests').select('request_id').in_('subdomain_id', subdomain_ids).execute()
+        request_ids = [r['request_id'] for r in (req_resp.data or [])]
+        if not request_ids:
+            return []
+        resp = sb.table('work_logs').select('*').in_('request_id', request_ids).order('activity_date', desc=True).limit(limit).execute()
+        return resp.data if hasattr(resp, 'data') else []
+    except Exception as e:
+        print(f"[ERROR] get_work_logs_by_domain: {e}")
+        import traceback; print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get('/domain/{domain_id}/versions', response_model=List[Dict[str, Any]])
+def get_versions_by_domain(domain_id: int, limit: int = 100):
+    """
+    Get all list versions for a specific domain.
+    Two-step: subdomain IDs → request IDs → versions enriched with list info.
+    """
+    sb = _get_supabase()
+    try:
+        sub_resp = sb.table('subdomains').select('subdomain_id, subdomain_name').eq('domain_id', domain_id).execute()
+        subdomains = sub_resp.data or []
+        subdomain_ids = [s['subdomain_id'] for s in subdomains]
+        if not subdomain_ids:
+            return []
+        req_resp = sb.table('list_requests').select('*').in_('subdomain_id', subdomain_ids).execute()
+        requests = req_resp.data or []
+        request_ids = [r['request_id'] for r in requests if r.get('request_id') is not None]
+        req_map = {r['request_id']: r for r in requests}
+        sub_map = {s['subdomain_id']: s['subdomain_name'] for s in subdomains}
+        if request_ids:
+            ver_resp = sb.table('list_versions').select('*').in_('request_id', request_ids).order('version_id', desc=True).limit(limit).execute()
+        else:
+            ver_resp = sb.table('list_versions').select('*').order('version_id', desc=True).limit(limit).execute()
+        versions = ver_resp.data or []
+        for v in versions:
+            v.setdefault('created_by', v.pop('version_user', 'Unknown'))
+            # version_meta is stored as a JSON dict in Supabase (e.g. {"demo": "v1"})
+            # Convert it to a human-readable string
+            raw_meta = v.pop('version_meta', 'Update')
+            if isinstance(raw_meta, dict):
+                # Try to get a meaningful label from the dict, fallback to "Update"
+                change_type = raw_meta.get('type') or raw_meta.get('change_type') or raw_meta.get('label') or 'Update'
+            else:
+                change_type = str(raw_meta) if raw_meta else 'Update'
+            v.setdefault('change_type', change_type)
+            req = req_map.get(v.get('request_id'), {})
+            subdomain_name = sub_map.get(req.get('subdomain_id', -1), 'Unknown')
+            v['list_requests'] = {**req, 'subdomains': {'subdomain_name': subdomain_name}}
+        return versions
+    except Exception as e:
+        print(f"[ERROR] get_versions_by_domain: {e}")
+        import traceback; print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get('/{list_id}', response_model=Dict[str, Any])
 def get_list_detail(list_id: int):
@@ -113,7 +183,7 @@ def get_list_detail(list_id: int):
                 table_mapping = {
                     'Target Lists': 'target_list_entries',
                     'Call Lists': 'call_list_entries',
-                    'Formulary Decision-Maker Lists': 'formulary_decision_maker_entries',
+                    'Formulary Decision-Maker Lists': 'formulary_decision_entries',
                     'IDN/Health System Lists': 'idn_health_system_entries',
                     'Event Invitation Lists': 'event_invitation_entries',
                     'Digital Engagement Lists': 'digital_engagement_entries',
@@ -256,7 +326,7 @@ def add_items_to_list(list_id: int, payload: Dict[str, Any]):
         table_mapping = {
             'Target Lists': 'target_list_entries',
             'Call Lists': 'call_list_entries',
-            'Formulary Decision-Maker Lists': 'formulary_decision_maker_entries',
+            'Formulary Decision-Maker Lists': 'formulary_decision_entries',
             'IDN/Health System Lists': 'idn_health_system_entries',
             'Event Invitation Lists': 'event_invitation_entries',
             'Digital Engagement Lists': 'digital_engagement_entries',
@@ -397,52 +467,105 @@ async def upload_csv_to_list(list_id: int, file: UploadFile = File(...), updated
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get('/domain/{domain_id}/worklogs', response_model=List[Dict[str, Any]])
-def get_work_logs_by_domain(domain_id: int, limit: int = 100):
-    """
-    Get work logs for all lists in a specific domain
-    Joins work_logs with list_requests and subdomains to filter by domain_id
-    """
-    sb = _get_supabase()
-    try:
-        # Query work_logs and join with list_requests and subdomains
-        # to filter by domain_id
-        resp = sb.table('work_logs').select(
-            '*, list_requests!inner(*, subdomains!inner(*))'
-        ).eq('list_requests.subdomains.domain_id', domain_id).order(
-            'activity_date', desc=True
-        ).limit(limit).execute()
-        
-        work_logs = resp.data if hasattr(resp, 'data') else resp
-        
-        return work_logs
-    except Exception as e:
-        print(f"[ERROR] Exception in get_work_logs_by_domain: {str(e)}")
-        import traceback
-        print(f"[ERROR] Traceback: {traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=str(e))
 
-@router.get('/domain/{domain_id}/versions', response_model=List[Dict[str, Any]])
-def get_versions_by_domain(domain_id: int, limit: int = 100):
+@router.get('/{list_id}/diff', response_model=Dict[str, Any])
+def get_list_diff(list_id: int):
     """
-    Get all list versions for a specific domain
-    Joins list_versions with list_requests and subdomains to filter by domain_id
+    Compare the original version (v1) against the current version of a list.
+    Returns entry-level diff: added, removed, and unchanged entries.
     """
     sb = _get_supabase()
     try:
-        # Query list_versions and join with list_requests and subdomains
-        # to filter by domain_id
-        resp = sb.table('list_versions').select(
-            '*, list_requests!inner(request_id, requester_name, request_purpose, status, created_at, subdomains!inner(subdomain_id, subdomain_name, domain_id))'
-        ).eq('list_requests.subdomains.domain_id', domain_id).order(
-            'created_at', desc=True
-        ).limit(limit).execute()
-        
-        versions = resp.data if hasattr(resp, 'data') else resp
-        
-        return versions
+        # Get the list + subdomain
+        list_resp = sb.table('list_requests').select('*, subdomains(subdomain_name)').eq('request_id', list_id).execute()
+        if not list_resp.data:
+            raise HTTPException(status_code=404, detail='List not found')
+        list_data = list_resp.data[0]
+        subdomain_name = (list_data.get('subdomains') or {}).get('subdomain_name')
+
+        table_mapping = {
+            'Target Lists': 'target_list_entries',
+            'Call Lists': 'call_list_entries',
+            'Formulary Decision-Maker Lists': 'formulary_decision_entries',
+            'IDN/Health System Lists': 'idn_health_system_entries',
+            'Event Invitation Lists': 'event_invitation_entries',
+            'Digital Engagement Lists': 'digital_engagement_entries',
+            'High-Value Prescriber Lists': 'high_value_prescriber_entries',
+            'Competitor Target Lists': 'competitor_target_entries',
+        }
+        entry_table = table_mapping.get(subdomain_name)
+        if not entry_table:
+            raise HTTPException(status_code=400, detail=f'Cannot diff unknown subdomain: {subdomain_name}')
+
+        # Get all versions for this list, ordered by version number
+        versions_resp = sb.table('list_versions').select('*').eq('request_id', list_id).order('version_number').execute()
+        versions = versions_resp.data or []
+
+        if len(versions) < 2:
+            return {
+                'list_id': list_id,
+                'message': 'Only one version exists — no diff available yet.',
+                'versions_count': len(versions),
+                'added': [],
+                'removed': [],
+                'unchanged_count': 0,
+            }
+
+        v1 = versions[0]
+        current_v = versions[-1]
+
+        # Fetch entries for v1 and current
+        v1_resp = sb.table(entry_table).select('*').eq('version_id', v1['version_id']).execute()
+        current_resp = sb.table(entry_table).select('*').eq('version_id', current_v['version_id']).execute()
+
+        v1_entries = v1_resp.data or []
+        current_entries = current_resp.data or []
+
+        # Build sets keyed by entry_id for comparison
+        v1_ids = {e['entry_id'] for e in v1_entries}
+        current_ids = {e['entry_id'] for e in current_entries}
+
+        # Entries added since v1 (in current but not in v1)
+        added_ids   = current_ids - v1_ids
+        # Entries removed since v1 (in v1 but not in current)
+        removed_ids = v1_ids - current_ids
+        # Entries present in both
+        same_ids    = v1_ids & current_ids
+
+        added_entries   = [e for e in current_entries if e['entry_id'] in added_ids]
+        removed_entries = [e for e in v1_entries     if e['entry_id'] in removed_ids]
+
+        return {
+            'list_id': list_id,
+            'list_name': subdomain_name,
+            'requester': list_data.get('requester_name'),
+            'purpose': list_data.get('request_purpose'),
+            'v1': {
+                'version_id': v1['version_id'],
+                'version_number': v1['version_number'],
+                'created_at': v1['created_at'],
+                'created_by': v1['created_by'],
+                'entry_count': len(v1_entries),
+            },
+            'current': {
+                'version_id': current_v['version_id'],
+                'version_number': current_v['version_number'],
+                'created_at': current_v['created_at'],
+                'created_by': current_v['created_by'],
+                'entry_count': len(current_entries),
+            },
+            'summary': {
+                'added_count': len(added_entries),
+                'removed_count': len(removed_entries),
+                'unchanged_count': len(same_ids),
+                'net_change': len(current_entries) - len(v1_entries),
+            },
+            'added': added_entries,
+            'removed': removed_entries,
+        }
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"[ERROR] Exception in get_versions_by_domain: {str(e)}")
         import traceback
-        print(f"[ERROR] Traceback: {traceback.format_exc()}")
+        print(f"[ERROR] get_list_diff: {traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -8,6 +8,10 @@ export type ListSummary = {
   status?: string
   assigned_to?: string
   created_at: string
+  criteria?: string
+  priority?: string
+  due_date?: string
+  entry_count?: number
   subdomain?: {
     subdomain_id: number
     domain_id: number

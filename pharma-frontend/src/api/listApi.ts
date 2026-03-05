@@ -6,8 +6,8 @@ export async function getLists(category?: string, subdomainId?: number): Promise
     const params: any = {}
     if (category) params.category = category
     if (subdomainId) params.subdomain_id = subdomainId
-    
-    const response = await axiosClient.get('/api/lists', { 
+
+    const response = await axiosClient.get('/api/lists', {
       params,
       headers: {
         'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -37,6 +37,9 @@ export async function createList(payload: {
   requester_name: string
   request_purpose: string
   status?: string
+  criteria?: string | null
+  priority?: string | null
+  due_date?: string | null
 }): Promise<ListSummary> {
   try {
     const response = await axiosClient.post('/api/lists', payload)
@@ -125,7 +128,7 @@ export async function getWorkLogsByDomain(domainId: number, limit?: number): Pro
   try {
     const params: any = {}
     if (limit) params.limit = limit
-    
+
     const response = await axiosClient.get(`/api/lists/domain/${domainId}/worklogs`, { params })
     return response.data
   } catch (error) {
@@ -138,7 +141,7 @@ export async function getVersionsByDomain(domainId: number, limit?: number): Pro
   try {
     const params: any = {}
     if (limit) params.limit = limit
-    
+
     const response = await axiosClient.get(`/api/lists/domain/${domainId}/versions`, { params })
     return response.data
   } catch (error) {
@@ -189,7 +192,7 @@ export async function getListRequestsByDomain(domainId: number, limit?: number):
   try {
     const params: any = { domain_id: domainId }
     if (limit) params.limit = limit
-    
+
     const response = await axiosClient.get('/api/list_requests', { params })
     return response.data
   } catch (error) {
@@ -197,4 +200,12 @@ export async function getListRequestsByDomain(domainId: number, limit?: number):
     throw error
   }
 }
-
+export async function getListDiff(listId: number): Promise<any> {
+  try {
+    const response = await axiosClient.get(`/api/lists/${listId}/diff`)
+    return response.data
+  } catch (error) {
+    console.error(`Error fetching diff for list ${listId}:`, error)
+    throw error
+  }
+}

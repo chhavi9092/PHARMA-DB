@@ -2,5 +2,5 @@ fastapi
 uvicorn
 supabase
 langchain
-openai
+google-generativeai
 python-dotenv

@@ -5,9 +5,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: str
     SUPABASE_KEY: str
     SUPABASE_DB_URL: str | None = None
-    OPENAI_API_KEY: str | None = None
-    GEMINI_API_KEY: str  # Required for RAG chatbot
-    CHATAI_API_KEY: str  # Required for OpenAI-compatible chat API
+    GEMINI_API_KEY: str  # Required for RAG chatbot (embeddings + answer generation)
 
     class Config:
         env_file = ".env"

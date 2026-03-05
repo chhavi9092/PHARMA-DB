@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Header
 from fastapi.responses import JSONResponse
 from app.core.database import get_supabase_client
 from typing import List, Dict, Any, Optional
@@ -9,6 +9,54 @@ def _get_supabase():
     if supabase is None:
         supabase = get_supabase_client()
     return supabase
+
+def _log_and_delete(sb, table_name: str, entry_id: int, id_column: str = 'entry_id', deleted_by: str = 'Unknown') -> bool:
+    """Fetch the entry, log it to deleted_entries_log, auto-write a work_log, then delete."""
+    from datetime import datetime, timezone
+
+    # 1. Fetch the entry before deleting
+    try:
+        resp = sb.table(table_name).select('*').eq(id_column, entry_id).execute()
+        rows = resp.data if hasattr(resp, 'data') else []
+        if not rows:
+            return False
+        entry_data = rows[0]
+    except Exception as e:
+        print(f"[audit] Could not fetch {table_name}/{entry_id} before delete: {e}")
+        entry_data = {}
+
+    # 2. Write to deletion audit log
+    try:
+        sb.table('deleted_entries_log').insert({
+            'table_name': table_name,
+            'entry_id': entry_id,
+            'entry_data': entry_data,
+        }).execute()
+    except Exception as e:
+        print(f"[audit] Could not write deletion log for {table_name}/{entry_id}: {e}")
+
+    # 3. Auto-create work_log entry for attribution
+    try:
+        # Try to get a request_id from work_logs context (best-effort)
+        entry_summary = ', '.join(
+            f"{k}={v}" for k, v in entry_data.items()
+            if v is not None and k not in ('entry_id', 'version_id', 'created_at')
+        )
+        sb.table('work_logs').insert({
+            'request_id': entry_data.get('version_id', 1),  # fallback to 1 if no request link
+            'version_id': entry_data.get('version_id'),
+            'worker_name': deleted_by,
+            'activity_description': f'Deleted entry from {table_name}: {entry_summary[:200]}',
+            'decisions_made': f'Entry permanently removed by {deleted_by}',
+            'activity_date': datetime.now(timezone.utc).isoformat(),
+        }).execute()
+    except Exception as e:
+        print(f"[audit] Could not write work_log for deletion {table_name}/{entry_id}: {e}")
+
+    # 4. Actually delete
+    sb.table(table_name).delete().eq(id_column, entry_id).execute()
+    return True
+
 
 def _get_or_create_default_version(sb) -> int:
     """Get or create a default version ID for standalone entries."""
@@ -90,10 +138,10 @@ def update_call_list_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @call_list_entries_router.delete('/{item_id}')
-def delete_call_list_entries(item_id: int):
+def delete_call_list_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('call_list_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'call_list_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -144,10 +192,10 @@ def update_competitor_target_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @competitor_target_entries_router.delete('/{item_id}')
-def delete_competitor_target_entries(item_id: int):
+def delete_competitor_target_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('competitor_target_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'competitor_target_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -198,10 +246,10 @@ def update_digital_engagement_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @digital_engagement_entries_router.delete('/{item_id}')
-def delete_digital_engagement_entries(item_id: int):
+def delete_digital_engagement_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('digital_engagement_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'digital_engagement_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -305,41 +353,41 @@ def update_event_invitation_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @event_invitation_entries_router.delete('/{item_id}')
-def delete_event_invitation_entries(item_id: int):
+def delete_event_invitation_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('event_invitation_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'event_invitation_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 routers.append(event_invitation_entries_router)
 
-formulary_decision_maker_entries_router = APIRouter(prefix='/formulary_decision_maker_entries', tags=['formulary_decision_maker_entries'])
-@formulary_decision_maker_entries_router.get('/', response_model=List[Dict[str, Any]])
-def list_formulary_decision_maker_entries(limit: int = 100):
+formulary_decision_entries_router = APIRouter(prefix='/formulary_decision_entries', tags=['formulary_decision_entries'])
+@formulary_decision_entries_router.get('/', response_model=List[Dict[str, Any]])
+def list_formulary_decision_entries(limit: int = 100):
     sb = _get_supabase()
     try:
-        resp = sb.table('formulary_decision_maker_entries').select('*').limit(limit).execute()
+        resp = sb.table('formulary_decision_entries').select('*').limit(limit).execute()
         return resp.data if hasattr(resp, 'data') else resp
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@formulary_decision_maker_entries_router.post('/', status_code=status.HTTP_201_CREATED)
-def create_formulary_decision_maker_entries(item: Dict[str, Any]):
+@formulary_decision_entries_router.post('/', status_code=status.HTTP_201_CREATED)
+def create_formulary_decision_entries(item: Dict[str, Any]):
     sb = _get_supabase()
     try:
         item = _prepare_entry_data(item, sb)
-        resp = sb.table('formulary_decision_maker_entries').insert(item).execute()
+        resp = sb.table('formulary_decision_entries').insert(item).execute()
         return resp.data if hasattr(resp, 'data') else resp
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@formulary_decision_maker_entries_router.get('/{item_id}')
-def get_formulary_decision_maker_entries(item_id: int):
+@formulary_decision_entries_router.get('/{item_id}')
+def get_formulary_decision_entries(item_id: int):
     sb = _get_supabase()
     try:
-        resp = sb.table('formulary_decision_maker_entries').select('*').eq('entry_id', item_id).execute()
+        resp = sb.table('formulary_decision_entries').select('*').eq('entry_id', item_id).execute()
         data = resp.data if hasattr(resp, 'data') else resp
         if not data:
             raise HTTPException(status_code=404, detail='Not found')
@@ -349,25 +397,25 @@ def get_formulary_decision_maker_entries(item_id: int):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@formulary_decision_maker_entries_router.put('/{item_id}')
-def update_formulary_decision_maker_entries(item_id: int, item: Dict[str, Any]):
+@formulary_decision_entries_router.put('/{item_id}')
+def update_formulary_decision_entries(item_id: int, item: Dict[str, Any]):
     sb = _get_supabase()
     try:
-        resp = sb.table('formulary_decision_maker_entries').update(item).eq('entry_id', item_id).execute()
+        resp = sb.table('formulary_decision_entries').update(item).eq('entry_id', item_id).execute()
         return resp.data if hasattr(resp, 'data') else resp
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@formulary_decision_maker_entries_router.delete('/{item_id}')
-def delete_formulary_decision_maker_entries(item_id: int):
+@formulary_decision_entries_router.delete('/{item_id}')
+def delete_formulary_decision_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('formulary_decision_maker_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'formulary_decision_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-routers.append(formulary_decision_maker_entries_router)
+routers.append(formulary_decision_entries_router)
 
 high_value_prescriber_entries_router = APIRouter(prefix='/high_value_prescriber_entries', tags=['high_value_prescriber_entries'])
 @high_value_prescriber_entries_router.get('/', response_model=List[Dict[str, Any]])
@@ -413,10 +461,10 @@ def update_high_value_prescriber_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @high_value_prescriber_entries_router.delete('/{item_id}')
-def delete_high_value_prescriber_entries(item_id: int):
+def delete_high_value_prescriber_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('high_value_prescriber_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'high_value_prescriber_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -467,10 +515,10 @@ def update_idn_health_system_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @idn_health_system_entries_router.delete('/{item_id}')
-def delete_idn_health_system_entries(item_id: int):
+def delete_idn_health_system_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('idn_health_system_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'idn_health_system_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -695,10 +743,10 @@ def update_target_list_entries(item_id: int, item: Dict[str, Any]):
         raise HTTPException(status_code=500, detail=str(e))
 
 @target_list_entries_router.delete('/{item_id}')
-def delete_target_list_entries(item_id: int):
+def delete_target_list_entries(item_id: int, x_user_name: Optional[str] = Header(default='Unknown')):
     sb = _get_supabase()
     try:
-        resp = sb.table('target_list_entries').delete().eq('entry_id', item_id).execute()
+        _log_and_delete(sb, 'target_list_entries', item_id, deleted_by=x_user_name or 'Unknown')
         return JSONResponse(status_code=200, content={'deleted': True})
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
